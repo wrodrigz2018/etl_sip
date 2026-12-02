@@ -3008,6 +3008,9 @@ def read_cargas_excel(
 
     ordered_rows = []
     for row in rows[1:]:
+        # Excel suele reportar filas vacías con formato al final de la hoja: se ignoran.
+        if not any(value not in (None, "") and str(value).strip() != "" for value in row):
+            continue
         ordered_rows.append(tuple(row[header_index[normalize_header_name(column)]] for column in CARGAS_COLUMNS))
     return list(CARGAS_COLUMNS), ordered_rows
 
