@@ -1151,3 +1151,74 @@ class AlojamientoEspaciosTests(TestCase):
             cursor.execute.call_args.args[1],
             ["INCVIRTPRON", date(2026, 11, 1), date(2026, 11, 30), "h"],
         )
+
+
+def _fila_cargas(no_carga, fecha):
+    from incubacion.services import CARGAS_COLUMNS
+
+    valores = {column: 0 for column in CARGAS_COLUMNS}
+    valores.update({
+        "No_incubadora": "INCUBESA", "No_granja": "SEL", "No_lote": "SEL-181",
+        "No_maquina": 12, "Fecha_carga": fecha, "Fecha_nacimiento": fecha,
+        "No_carga": no_carga, "IRN": f"IRN-{no_carga}", "Etapa": "MULTIPLE",
+        "Fecha_transf": fecha, "Categoria": "Piso", "Tamano_huevo": "Piso",
+        "Tipo_maquina": "CM", "Fecha_postura": fecha,
+    })
+    return [valores[column] for column in CARGAS_COLUMNS]
+
+
+class CargasFilasVaciasTests(TestCase):
+    def _crear_excel(self, carpeta, filas, filas_vacias=0):
+        from pathlib import Path
+
+        from openpyxl import Workbook
+
+        from incubacion.services import CARGAS_COLUMNS
+
+        ruta = str(Path(carpeta) / "cargas.xlsx")
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Hoja1"
+        ws.append(list(CARGAS_COLUMNS))
+        for fila in filas:
+            ws.append(fila)
+        # Filas vacias con formato, como deja Excel al borrar contenido
+        inicio = len(filas) + 2
+        for numero in range(inicio, inicio + filas_vacias):
+            ws.cell(row=numero, column=1).number_format = "dd/mm/yyyy"
+            ws.cell(row=numero, column=2, value="  ")
+        wb.save(ruta)
+        return ruta
+
+    def test_ignora_filas_vacias_al_final_de_la_hoja(self):
+        from tempfile import TemporaryDirectory
+
+        from incubacion.services import (
+            get_cargas_date_range,
+            read_cargas_excel,
+            transform_cargas_rows,
+        )
+
+        with TemporaryDirectory() as tmp:
+            ruta = self._crear_excel(
+                tmp,
+                [_fila_cargas(1, datetime(2026, 11, 1)), _fila_cargas(2, datetime(2026, 11, 26))],
+                filas_vacias=6,
+            )
+            columnas, filas = read_cargas_excel(ruta, "Hoja1")
+            self.assertEqual(len(filas), 2)
+            self.assertEqual(
+                get_cargas_date_range(ruta, "Hoja1"),
+                (date(2026, 11, 1), date(2026, 11, 26)),
+            )
+            self.assertEqual(transform_cargas_rows(columnas, filas)[3]["transformed_rows"], 2)
+
+    def test_fila_con_datos_sin_fecha_sigue_fallando(self):
+        from tempfile import TemporaryDirectory
+
+        from incubacion.services import get_cargas_date_range
+
+        with TemporaryDirectory() as tmp:
+            ruta = self._crear_excel(tmp, [_fila_cargas(1, None)])
+            with self.assertRaisesRegex(ValueError, "Fecha_carga"):
+                get_cargas_date_range(ruta, "Hoja1")
